@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="pt-br" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>OASIS</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            50: '#f0fdf4',
+                            100: '#dcfce7',
+                            500: '#7CFC00',
+                            600: '#16a34a', 
+                            700: '#15803d',
+                            900: '#064e3b',
+                        },
+                        dark: {
+                            bg: '#020617', 
+                            card: '#0f172a',
+                            border: '#1e293b'
+                        }
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body { font-family: 'Inter', sans-serif; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+        .glass-effect {
+            backdrop-filter: blur(12px);
+            background: rgba(15, 23, 42, 0.7); 
+            border: 1px solid rgba(255, 255, 255, 0.05);
+        }
+        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #334155; border-radius: 10px; }
+        
+        canvas { display: block; outline: none; }
+        
+        #three-container, #camera-feed-container {
+            cursor: grab;
+            background: #87CEEB; /* Céu azul */
+            touch-action: none;
+        }
+        #three-container:active, #camera-feed-container:active { cursor: grabbing; }
+
+        .view-transition { transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1); }
+
+        /* Efeitos de CCTV */
+        .scanline {
+            width: 100%; height: 2px;
+            background: rgba(255, 255, 255, 0.05);
+            position: absolute; top: 0; left: 0;
+            pointer-events: none;
+            animation: scan 6s linear infinite;
+        }
+        @keyframes scan { from { top: 0; } to { top: 100%; } }
+        .rec-dot { animation: blink 1s step-end infinite; }
+        @keyframes blink { 50% { opacity: 0; } }
+
+        /* Joystick PTZ Corrigido */
+        .joystick-base {
+            width: 110px;
+            height: 110px;
+            background: rgba(255, 255, 255, 0.03);
+            border: 2px solid rgba(255, 255, 255, 0.1);
+            border-radius: 50%;
+            position: relative;
+            touch-action: none;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .joystick-handle {
+            width: 46px;
+            height: 46px;
+            background: #7CFC00;
+            border-radius: 50%;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            box-shadow: 0 0 20px rgba(124, 252, 0, 0.4);
+            z-index: 20;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 dark:bg-dark-bg text-slate-900 dark:text-slate-100 transition-colors duration-300 overflow-hidden text-left">
+
+    <div id="sidebar-backdrop" onclick="toggleSidebar()" class="fixed inset-0 bg-black/50 z-40 hidden transition-opacity duration-300 backdrop-blur-sm"></div>
+
+    <div class="flex h-screen overflow-hidden">
+        <!-- SIDEBAR -->
+        <aside id="sidebar" class="fixed lg:relative flex flex-col w-72 h-full bg-white dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800 transition-transform duration-300 z-50 -translate-x-full lg:translate-x-0 shrink-0">
+            <div class="p-6">
+                <div class="flex items-center justify-between mb-8">
+                    <div class="flex items-center gap-3">
+                        <div class="w-10 h-10 bg-brand-500 rounded-xl flex items-center justify-center text-slate-950 font-bold text-xl shadow-lg">O</div>
+                        <span class="text-2xl font-black tracking-tighter text-slate-900 dark:text-white font-sans uppercase">Oasis</span>
+                    </div>
+                    <button class="lg:hidden text-slate-400 p-2" onclick="toggleSidebar()">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                    </button>
+                </div>
+                
+                <nav class="space-y-1.5">
+                    <button onclick="navigateTo('dashboard')" id="nav-dashboard" class="nav-link w-full flex items-center gap-3 px-4 py-3.5 rounded-2xl bg-brand-500/10 text-brand-500 font-bold text-sm text-left font-sans">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>
+                        <span data-i18n="nav-dashboard">Dashboard Geral</span>
+                    </button>
+                    <button onclick="navigateTo('clima')" id="nav-clima" class="nav-link w-full flex items-center gap-3 px-4 py-3.5 rounded-2xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-900 transition-all text-sm font-medium text-left font-sans">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                        <span data-i18n="nav-clima">Câmera ao Vivo</span>
+                    </button>
+                </nav>
+            </div>
+            
+            <div class="mt-auto p-6 border-t border-slate-200 dark:border-slate-800">
+                <div class="bg-slate-100 dark:bg-slate-900 rounded-2xl p-4 text-slate-900 dark:text-white border border-slate-200 dark:border-slate-800 text-center lg:text-left">
+                    <p class="text-[10px] text-slate-400 mb-1 uppercase font-bold tracking-widest leading-none mb-2" data-i18n="status-label">Status da Estufa</p>
+                    <div class="flex items-center justify-center lg:justify-start gap-3">
+                        <div class="w-2 h-2 bg-brand-500 rounded-full animate-pulse shadow-[0_0_8px_#7CFC00]"></div>
+                        <span class="text-xs font-bold uppercase tracking-tight" data-i18n="status-active">Ativo</span>
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- MAIN CONTENT AREA -->
+        <main class="flex-1 flex flex-col h-full overflow-hidden relative">
+            <header class="bg-white/80 dark:bg-dark-bg/80 backdrop-blur-lg z-30 border-b border-slate-200 dark:border-slate-800 px-4 lg:px-6 py-4 flex items-center justify-between shrink-0">
+                <div class="flex items-center gap-3">
+                    <button class="lg:hidden p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500" onclick="toggleSidebar()">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+                    </button>
+                    <h1 id="view-title" class="text-base lg:text-lg font-black tracking-tight uppercase truncate text-slate-900 dark:text-white" data-i18n="title-dashboard">Painel de Monitoramento</h1>
+                </div>
+
+                <div class="flex items-center gap-2 lg:gap-3 text-slate-900 dark:text-white font-mono text-xs">
+                    <div class="hidden xs:block text-right mr-2">
+                        <p id="current-date" class="text-[9px] text-slate-400 uppercase font-bold tracking-widest leading-none mb-1">--</p>
+                        <p id="current-time" class="font-bold">--:--:--</p>
+                    </div>
+
+                    <!-- Botão de Idioma -->
+                    <button onclick="toggleLanguage()" class="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-transparent dark:border-slate-700 transition-all active:scale-95 font-bold uppercase text-[10px] tracking-wider">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                        <span id="lang-label">PT</span>
+                    </button>
+
+                    <button onclick="toggleDarkMode()" class="p-2 lg:p-2.5 rounded-xl lg:rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-transparent dark:border-slate-700 transition-all active:scale-95">
+                        <svg id="sun-icon" class="hidden dark:block" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+                        <svg id="moon-icon" class="block dark:hidden" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+                    </button>
+                </div>
+            </header>
+
+            <div id="view-container" class="flex-1 overflow-y-auto custom-scrollbar p-3 lg:p-6 pb-24 space-y-6 bg-slate-50 dark:bg-dark-bg">
+                
+                <!-- DASHBOARD VIEW -->
+                <div id="view-dashboard" class="space-y-6 view-transition">
+                    <!-- Métricas KPIs -->
+                    <section class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-5">
+                        <!-- Umidade -->
+                        <div class="group bg-white/80 dark:bg-slate-900/80 backdrop-blur p-5 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-lg transition-all duration-300">
+                            <div class="flex justify-between items-start mb-4">
+                                <p class="text-[10px] font-black uppercase text-slate-400 tracking-widest" data-i18n="kpi-umid">
+                                    Umidade
+                                </p>
+                            </div>
+
+                            <div class="flex items-end gap-2">
+                                <p id="kpi-umidade" class="text-3xl font-black tracking-tighter">
+                                    65<span class="text-sm text-slate-400 ml-1">%</span>
+                                </p>
+                                <span class="text-xs text-green-500 font-semibold mb-1">↑ 2%</span>
+                            </div>
+                        </div>
+
+                        <!-- Temperatura -->
+                        <div class="group bg-white/80 dark:bg-slate-900/80 backdrop-blur p-5 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-lg transition-all duration-300">
+                            <div class="flex justify-between items-start mb-4">
+                                <p class="text-[10px] font-black uppercase text-slate-400 tracking-widest" data-i18n="kpi-temp">
+                                    Temperatura
+                                </p>
+                            </div>
+
+                            <div class="flex items-end gap-2">
+                                <p id="kpi-temperatura" class="text-3xl font-black tracking-tighter">
+                                    28<span class="text-sm text-slate-400 ml-1">°C</span>
+                                </p>
+                                <span class="text-xs text-red-500 font-semibold mb-1">↑ 1°C</span>
+                            </div>
+                        </div>
+
+                        <!-- Luminosidade -->
+                        <div class="group bg-white/80 dark:bg-slate-900/80 backdrop-blur p-5 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-lg transition-all duration-300">
+                            <div class="flex justify-between items-start mb-4">
+                                <p class="text-[10px] font-black uppercase text-slate-400 tracking-widest" data-i18n="kpi-lux">
+                                    Luminosidade
+                                </p>
+                            </div>
+
+                            <div class="flex items-end gap-2">
+                                <p id="kpi-luminosidade" class="text-3xl font-black tracking-tighter">
+                                    1200<span class="text-sm text-slate-400 ml-1">lux</span>
+                                </p>
+                                <span class="text-xs text-green-500 font-semibold mb-1" data-i18n="ideal">Ideal</span>
+                            </div>
+                        </div>
+
+                        <!-- pH -->
+                        <div class="group bg-white/80 dark:bg-slate-900/80 backdrop-blur p-5 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-lg transition-all duration-300">
+                            <div class="flex justify-between items-start mb-4">
+                                <p class="text-[10px] font-black uppercase text-slate-400 tracking-widest">
+                                    pH
+                                </p>
+                            </div>
+
+                            <div class="flex items-end gap-2">
+                                <p id="kpi-ph" class="text-3xl font-black tracking-tighter">
+                                    6.3
+                                </p>
+                                <span class="text-xs text-green-500 font-semibold mb-1" data-i18n="stable">Estável</span>
+                            </div>
+                        </div>
+
+                        <!-- Nível da Água -->
+                        <div class="group bg-white/80 dark:bg-slate-900/80 backdrop-blur p-5 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-lg transition-all duration-300">
+
+                            <div class="flex justify-between items-start mb-4">
+                                <p class="text-[10px] font-black uppercase text-slate-400 tracking-widest" data-i18n="kpi-water">
+                                    Nível da Água
+                                </p>
+                            </div>
+
+                            <div class="flex items-end gap-2">
+                                <p id="kpi-agua" class="text-3xl font-black text-brand-500 tracking-tighter font-mono">
+                                    82<span class="text-sm text-slate-400 ml-1">%</span>
+                                </p>
+                                <span class="text-xs text-green-500 font-semibold mb-1" data-i18n="safe">Seguro</span>
+                            </div>
+                        </div>
+
+                        <!-- NPK -->
+                        <div class="group bg-white/80 dark:bg-slate-900/80 backdrop-blur p-5 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-lg transition-all duration-300">
+                            <div class="flex justify-between items-start mb-4">
+                                <p class="text-[10px] font-black uppercase text-slate-400 tracking-widest">
+                                    NPK
+                                </p>
+                            </div>
+
+                            <div class="flex items-end gap-2">
+                                <p id="kpi-npk" class="text-3xl font-black tracking-tighter">
+                                    850<span class="text-sm text-slate-400 ml-1">ppm</span>
+                                </p>
+                                <span class="text-xs text-green-500 font-semibold mb-1" data-i18n="optimal">Ótimo</span>
+                            </div>
+                        </div>
+
+                    </section>
+                    <!-- Gráfico -->
+                    <section class="mt-8 bg-white/80 dark:bg-slate-900/80 backdrop-blur 
+                                    rounded-[2rem] border border-slate-200 dark:border-slate-800 
+                                    p-6 shadow-sm">
+
+                        <div class="flex justify-between items-center mb-6">
+                            <h3 class="text-xs font-black uppercase tracking-widest text-slate-500" data-i18n="chart-title">
+                                Estabilidade Ambiental (24h)
+                            </h3>
+                            <span class="text-xs text-slate-400" data-i18n="realtime">Atualização em tempo real</span>
+                        </div>
+
+                        <div class="h-[300px] w-full">
+                            <canvas id="mainDashChart"></canvas>
+                        </div>
+
+                    </section>
+                </div>
+
+                <!-- MONITORAMENTO (Câmara Interna Compacta e Joystick) -->
+                <div id="view-clima" class="hidden space-y-6 view-transition">
+                    <div class="max-w-xl mx-auto flex flex-col items-center">
+                        <section class="w-full bg-black rounded-[2.5rem] border-[10px] border-slate-900 shadow-2xl overflow-hidden relative aspect-video">
+                            <!-- CCTV UI -->
+                            <div class="absolute inset-0 pointer-events-none z-10 p-5">
+                                <div class="scanline"></div>
+                                <div class="flex justify-between items-start">
+                                    <div class="flex items-center gap-2 bg-black/40 px-3 py-1.5 rounded-full backdrop-blur-md border border-white/10">
+                                        <div class="w-2 h-2 bg-red-600 rounded-full rec-dot shadow-[0_0_10px_#dc2626]"></div>
+                                        <span class="text-white text-[8px] font-mono font-bold tracking-widest uppercase">REC • CAM_INT_01</span>
+                                    </div>
+                                    <div class="bg-black/40 px-3 py-1.5 rounded-full backdrop-blur-md font-mono text-white text-[9px] border border-white/10">
+                                        <p id="cctv-time">--:--:--</p>
+                                    </div>
+                                </div>
+                            </div>
+                            <!-- Feed 3D da Câmara -->
+                            <div id="camera-feed-container" class="w-full h-full"></div>
+                        </section>
+
+                        <!-- PTZ Joystick Corrigido -->
+                        <div class="mt-12 flex flex-col items-center gap-6">
+                            <div class="flex items-center gap-4 text-slate-900 dark:text-white">
+                                <div class="h-px w-8 bg-slate-800"></div>
+                                <span class="text-[10px] font-black uppercase tracking-[0.4em] text-slate-500" data-i18n="ptz-control">Controlo PTZ</span>
+                                <div class="h-px w-8 bg-slate-800"></div>
+                            </div>
+                            
+                            <div class="joystick-base shadow-2xl" id="camera-joystick">
+                                <div class="joystick-handle" id="joystick-knob"></div>
+                            </div>
+                            
+                            <p class="text-[9px] text-slate-600 font-medium uppercase tracking-widest" data-i18n="ptz-help">Arraste para mover a câmara interna</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="view-nutrientes" class="hidden py-10 text-center opacity-30 font-black tracking-widest text-sm uppercase text-slate-900 dark:text-white" data-i18n="panel-nutrients">Painel de Nutrientes</div>
+                <div id="view-biometria" class="hidden py-10 text-center opacity-30 font-black tracking-widest text-sm uppercase text-slate-900 dark:text-white" data-i18n="panel-biometric">Análise Biométrica</div>
+
+            </div>
+
+            <footer class="bg-white/80 dark:bg-dark-bg/80 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-4 py-3 text-center shrink-0">
+                <p class="text-[8px] text-slate-500 font-bold uppercase tracking-[0.3em]">&copy; 2026 OASIS</p>
+            </footer>
+        </main>
+    </div>
+
+    <script>
+        // --- SISTEMA DE IDIOMAS ---
+        const translations = {
+            'pt': {
+                'nav-dashboard': 'Dashboard Geral',
+                'nav-clima': 'Câmera ao Vivo',
+                'status-label': 'Status da Estufa',
+                'status-active': 'Ativo',
+                'title-dashboard': 'Painel de Monitoramento',
+                'title-clima': 'Câmera ao Vivo',
+                'title-nutrientes': 'Solução Nutritiva',
+                'title-biometria': 'Análise Biométrica',
+                'kpi-umid': 'Umidade',
+                'kpi-temp': 'Temperatura',
+                'kpi-lux': 'Luminosidade',
+                'kpi-water': 'Nível da Água',
+                'ideal': 'Ideal',
+                'stable': 'Estável',
+                'safe': 'Seguro',
+                'optimal': 'Ótimo',
+                'chart-title': 'Estabilidade Ambiental (24h)',
+                'realtime': 'Atualização em tempo real',
+                'ptz-control': 'Controlo PTZ',
+                'ptz-help': 'Arraste para mover a câmara interna',
+                'panel-nutrients': 'Painel de Nutrientes',
+                'panel-biometric': 'Análise Biométrica',
+                'footer-tag': 'PRECISION BOTANY',
+                'locale': 'pt-BR'
+            },
+            'en': {
+                'nav-dashboard': 'General Dashboard',
+                'nav-clima': 'Live Camera',
+                'status-label': 'Greenhouse Status',
+                'status-active': 'Active',
+                'title-dashboard': 'Monitoring Panel',
+                'title-clima': 'Live Feed',
+                'title-nutrientes': 'Nutrient Solution',
+                'title-biometria': 'Biometric Analysis',
+                'kpi-umid': 'Humidity',
+                'kpi-temp': 'Temperature',
+                'kpi-lux': 'Luminosity',
+                'kpi-water': 'Water Level',
+                'ideal': 'Ideal',
+                'stable': 'Stable',
+                'safe': 'Safe',
+                'optimal': 'Optimal',
+                'chart-title': 'Environmental Stability (24h)',
+                'realtime': 'Real-time updates',
+                'ptz-control': 'PTZ Control',
+                'ptz-help': 'Drag to move internal camera',
+                'panel-nutrients': 'Nutrients Panel',
+                'panel-biometric': 'Biometric Analysis',
+                'footer-tag': 'PRECISION BOTANY',
+                'locale': 'en-US'
+            }
+        };
+
+        let currentLang = 'pt';
+
+        function toggleLanguage() {
+            currentLang = currentLang === 'pt' ? 'en' : 'pt';
+            updateUI();
+        }
+
+        function updateUI() {
+            // Atualiza Label do botão
+            document.getElementById('lang-label').textContent = currentLang.toUpperCase();
+            
+            // Atualiza todos os elementos com data-i18n
+            document.querySelectorAll('[data-i18n]').forEach(el => {
+                const key = el.getAttribute('data-i18n');
+                if (translations[currentLang][key]) {
+                    el.textContent = translations[currentLang][key];
+                }
+            });
+
+            // Re-renderiza o título ativo com base no ID da navegação
+            const activeNavId = document.querySelector('.nav-link.bg-brand-500\\/10')?.id?.split('-')[1];
+            if (activeNavId) {
+                const titleKey = `title-${activeNavId}`;
+                document.getElementById('view-title').textContent = translations[currentLang][titleKey] || 'Oasis';
+            }
+
+            // Atualiza Gráficos (labels)
+            initCharts();
+            // Atualiza tempo imediatamente
+            const now = new Date();
+            const dateEl = document.getElementById('current-date');
+            if(dateEl) dateEl.textContent = now.toLocaleDateString(translations[currentLang].locale, { day: '2-digit', month: 'short', year: 'numeric' }).toUpperCase();
+        }
+
+        // --- ESTADO GLOBAL ---
+        const DATA = { temp: 24.5, vpd: 1.25, ph: 6.2 };
+        let joystickActive = false;
+        let joystickVec = { x: 0, y: 0 };
+        let camRotation = { y: 0, x: 0 };
+        let charts = {};
+
+        function initTime() {
+            const update = () => {
+                const now = new Date();
+                const locale = translations[currentLang].locale;
+                const timeStr = now.toLocaleTimeString(locale, { hour12: false });
+                ['current-time', 'cctv-time'].forEach(id => {
+                    const el = document.getElementById(id);
+                    if(el) el.textContent = timeStr;
+                });
+                const dateEl = document.getElementById('current-date');
+                if(dateEl) dateEl.textContent = now.toLocaleDateString(locale, { day: '2-digit', month: 'short', year: 'numeric' }).toUpperCase();
+            };
+            setInterval(update, 1000);
+            update();
+        }
+
+        function toggleSidebar() {
+            const s = document.getElementById('sidebar');
+            const b = document.getElementById('sidebar-backdrop');
+            if(s && b) {
+                s.classList.toggle('-translate-x-full');
+                b.classList.toggle('hidden');
+            }
+        }
+
+        function toggleDarkMode() {
+            document.documentElement.classList.toggle('dark');
+            initCharts();
+        }
+
+        function navigateTo(id) {
+            const views = ['dashboard', 'clima', 'nutrientes', 'biometria'];
+            views.forEach(v => {
+                const viewEl = document.getElementById(`view-${v}`);
+                const navEl = document.getElementById(`nav-${v}`);
+                if (viewEl) viewEl.classList.add('hidden');
+                if (navEl) {
+                    navEl.classList.remove('bg-brand-500/10', 'text-brand-500', 'font-bold');
+                    navEl.classList.add('text-slate-500');
+                }
+            });
+
+            const activeView = document.getElementById(`view-${id}`);
+            const activeNav = document.getElementById(`nav-${id}`);
+            if (activeView) activeView.classList.remove('hidden');
+            if (activeNav) {
+                activeNav.classList.add('bg-brand-500/10', 'text-brand-500', 'font-bold');
+                activeNav.classList.remove('text-slate-500');
+            }
+            
+            const titleEl = document.getElementById('view-title');
+            if(titleEl) {
+                const titleKey = `title-${id}`;
+                titleEl.textContent = translations[currentLang][titleKey] || 'Oasis';
+            }
+            
+            if (id === 'clima') handleCameraResize();
+            if (window.innerWidth < 1024) toggleSidebar();
+        }
+
+        function initCharts() {
+            const ctx = document.getElementById('mainDashChart');
+            if(!ctx) return;
+            const isDark = document.documentElement.classList.contains('dark');
+            const textColor = isDark ? '#94a3b8' : '#64748b';
+
+            if(charts.main) charts.main.destroy();
+
+            const labels = currentLang === 'pt' ? ['Temp', 'Umid'] : ['Temp', 'Humid'];
+
+            charts.main = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: Array.from({length: 12}, (_, i) => `${i*2}h`),
+                    datasets: [
+                        { label: labels[0], data: [22, 21, 20, 22, 24, 25, 26, 25, 24, 23, 22, 22], borderColor: '#7CFC00', tension: 0.4, fill: true, backgroundColor: 'rgba(124, 252, 0, 0.05)', pointRadius: 0, borderWidth: 2 },
+                        { label: labels[1], data: [65, 66, 68, 65, 60, 58, 55, 58, 62, 65, 66, 65], borderColor: '#3b82f6', borderDash: [5, 5], tension: 0.4, pointRadius: 0, borderWidth: 1.5 }
+                    ]
+                },
+                options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } },
+                    scales: { x: { grid: { display: false }, ticks: { color: textColor, font: { size: 9 } } },
+                              y: { grid: { color: 'rgba(148, 163, 184, 0.1)' }, ticks: { color: textColor, font: { size: 9 } } } } }
+            });
+        }
+
+        // --- THREE.JS ENGINE ---
+        let mainScene, mainCamera, mainRenderer, mainGroup;
+        let camScene, camCamera, camRenderer, camGroup;
+        let waterDrops = [];
+        let isDragging = false, prevX = 0, prevY = 0;
+
+        function init3D() {
+            // Dashboard Render
+            const mainCont = document.getElementById('three-container');
+            if(mainCont) {
+                mainScene = new THREE.Scene();
+                mainCamera = new THREE.PerspectiveCamera(45, mainCont.clientWidth / mainCont.clientHeight, 0.1, 1000);
+                mainCamera.position.set(13, 10, 16);
+                mainCamera.lookAt(0, 1.5, 0);
+                mainRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+                mainRenderer.setSize(mainCont.clientWidth, mainCont.clientHeight);
+                mainRenderer.setPixelRatio(window.devicePixelRatio);
+                mainCont.appendChild(mainRenderer.domElement);
+                mainGroup = new THREE.Group();
+                mainScene.add(mainGroup);
+                setupLighting(mainScene);
+                createEnvironment(mainGroup); 
+                buildGreenhouse(mainGroup, false);
+
+                const onStart = (e) => { isDragging = true; const t = e.touches ? e.touches[0] : e; prevX = t.clientX; prevY = t.clientY; };
+                const onEnd = () => isDragging = false;
+                const onMove = (e) => {
+                    if(isDragging) {
+                        const t = e.touches ? e.touches[0] : e;
+                        mainGroup.rotation.y += (t.clientX - prevX) * 0.005;
+                        mainGroup.rotation.x = Math.max(-0.6, Math.min(0.6, mainGroup.rotation.x + (t.clientY - prevY) * 0.005));
+                        prevX = t.clientX; prevY = t.clientY;
+                    }
+                };
+                mainCont.addEventListener('mousedown', onStart);
+                window.addEventListener('mouseup', onEnd);
+                mainCont.addEventListener('mousemove', onMove);
+                mainCont.addEventListener('touchstart', (e) => { if(e.touches.length === 1) onStart(e); }, { passive: false });
+                window.addEventListener('touchend', onEnd);
+                mainCont.addEventListener('touchmove', (e) => { if(e.touches.length === 1) { e.preventDefault(); onMove(e); } }, { passive: false });
+            }
+
+            // CCTV Camera Render
+            const camCont = document.getElementById('camera-feed-container');
+            if(camCont) {
+                camScene = new THREE.Scene();
+                camCamera = new THREE.PerspectiveCamera(55, camCont.clientWidth / camCont.clientHeight, 0.1, 1000);
+                camCamera.position.set(-1.4, 2, 2.3); 
+                camCamera.rotation.order = 'YXZ';
+                camRenderer = new THREE.WebGLRenderer({ antialias: true });
+                camRenderer.setSize(camCont.clientWidth, camCont.clientHeight);
+                camCont.appendChild(camRenderer.domElement);
+                camGroup = new THREE.Group();
+                camScene.add(camGroup);
+                setupLighting(camScene);
+                createEnvironment(camGroup); 
+                buildGreenhouse(camGroup, true);
+                initJoystick();
+            }
+        }
+
+        function createEnvironment(group) {
+            const floorGeo = new THREE.BoxGeometry(25, 1, 25);
+            const grassMat = new THREE.MeshStandardMaterial({ color: 0x7CFC00 });
+            const soilMat = new THREE.MeshStandardMaterial({ color: 0x3d2b1f });
+            
+            const floor = new THREE.Mesh(floorGeo, grassMat);
+            floor.position.y = -0.5;
+            group.add(floor);
+
+            const soil = new THREE.Mesh(new THREE.BoxGeometry(25, 2, 25), soilMat);
+            soil.position.y = -2;
+            group.add(soil);
+
+            const treeLeafMat = new THREE.MeshStandardMaterial({ color: 0x228B22 });
+            const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3621 });
+
+            for(let i=0; i<20; i++) {
+                const tx = (Math.random() - 0.5) * 20;
+                const tz = (Math.random() - 0.5) * 20;
+                if(Math.abs(tx) < 4 && Math.abs(tz) < 5) continue; 
+                const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.2, 1.5), trunkMat);
+                trunk.position.set(tx, 0.75, tz);
+                group.add(trunk);
+                const leaves = new THREE.Mesh(new THREE.ConeGeometry(0.8, 2, 8), treeLeafMat);
+                leaves.position.set(tx, 2, tz);
+                group.add(leaves);
+            }
+        }
+
+        function initJoystick() {
+            const base = document.getElementById('camera-joystick');
+            const knob = document.getElementById('joystick-knob');
+            if(!base || !knob) return;
+
+            const updatePos = (cx, cy) => {
+                const r = base.getBoundingClientRect();
+                const center = { x: r.left + r.width/2, y: r.top + r.height/2 };
+                let dx = cx - center.x;
+                let dy = cy - center.y;
+                const dist = Math.sqrt(dx*dx + dy*dy);
+                const max = 35; // Raio máximo
+                
+                if(dist > max) { dx *= max/dist; dy *= max/dist; }
+                
+                knob.style.left = `calc(50% + ${dx}px)`;
+                knob.style.top = `calc(50% + ${dy}px)`;
+                
+                joystickVec.x = dx/max;
+                joystickVec.y = dy/max;
+            };
+
+            const onStart = (e) => { 
+                joystickActive = true; 
+                const t = e.touches ? e.touches[0] : e;
+                updatePos(t.clientX, t.clientY); 
+            };
+            const onEnd = () => { 
+                joystickActive = false; 
+                joystickVec = {x:0,y:0}; 
+                knob.style.left = '50%';
+                knob.style.top = '50%';
+            };
+            
+            base.addEventListener('mousedown', onStart);
+            window.addEventListener('mousemove', (e) => joystickActive && updatePos(e.clientX, e.clientY));
+            window.addEventListener('mouseup', onEnd);
+            
+            base.addEventListener('touchstart', (e) => { e.preventDefault(); onStart(e); }, {passive: false});
+            window.addEventListener('touchmove', (e) => { 
+                if(joystickActive) {
+                    e.preventDefault();
+                    updatePos(e.touches[0].clientX, e.touches[0].clientY); 
+                }
+            }, {passive: false});
+            window.addEventListener('touchend', onEnd);
+        }
+
+        function setupLighting(s) {
+            s.add(new THREE.AmbientLight(0xffffff, 0.7));
+            const d = new THREE.DirectionalLight(0xffffff, 0.8);
+            d.position.set(10, 20, 10);
+            s.add(d);
+        }
+
+        function buildGreenhouse(group, withWater) {
+            const wood = new THREE.MeshStandardMaterial({ color: 0xE3CBA8, roughness: 0.8 });
+            const glass = new THREE.MeshStandardMaterial({ color: 0x88ccff, transparent: true, opacity: 0.15, side: THREE.DoubleSide });
+            const w=4, l=6, h=3, rh=1.2, t=0.12;
+
+            const addB = (wb, hb, db, x, y, z, rx=0, rz=0) => {
+                const m = new THREE.Mesh(new THREE.BoxGeometry(wb, hb, db), wood);
+                m.position.set(x, y, z); m.rotation.set(rx, 0, rz);
+                group.add(m);
+            };
+
+            addB(w, t, t, 0, 0, l/2); addB(w, t, t, 0, 0, -l/2);
+            addB(t, t, l, w/2, 0, 0); addB(t, t, l, -w/2, 0, 0);
+            for(let x of [-w/2, w/2]) { for(let z of [-l/2, 0, l/2]) { addB(t, h, t, x, h/2, z); } }
+            addB(w, t, t, 0, h, l/2); addB(w, t, t, 0, h, -l/2);
+            addB(t, t, l, w/2, h, 0); addB(t, t, l, -w/2, h, 0);
+            const ra = Math.atan(rh/(w/2)), rs = Math.sqrt(rh*rh + (w/2)*(w/2));
+            for(let z of [-l/2, 0, l/2]) { addB(rs, t, t, -w/4, h+rh/2, z, 0, ra); addB(rs, t, t, w/4, h+rh/2, z, 0, -ra); }
+            addB(t, t, l, 0, h+rh, 0);
+
+            const addG = (gw, gh, gd, x, y, z, rx=0, rz=0) => {
+                const m = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), glass);
+                m.position.set(x, y, z); m.rotation.set(rx, 0, rz);
+                group.add(m);
+            };
+            addG(w-t, h-t, 0.01, 0, h/2, l/2-0.02); addG(w-t, h-t, 0.01, 0, h/2, -l/2+0.02);
+            addG(0.01, h-t, l-t, w/2-0.02, h/2, 0); addG(0.01, h-t, l-t, -w/2+0.02, h/2, 0);
+            addG(rs-t, 0.01, l-t, -w/4, h+rh/2, 0, 0, ra); addG(rs-t, 0.01, l-t, w/4, h+rh/2, 0, 0, -ra);
+
+            const plantMat = new THREE.MeshStandardMaterial({ color: 0x4ade80 });
+            for(let z = -l/2 + 1.2; z <= l/2 - 1.2; z += 1.8) {
+                [-w/2 + 1, w/2 - 1].forEach(x => {
+                    const twr = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, h*0.75), new THREE.MeshStandardMaterial({color: 0x334155}));
+                    twr.position.set(x, h/2, z); group.add(twr);
+                    for(let i=0; i<7; i++) {
+                        const lf = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), plantMat);
+                        lf.position.set(x, 0.6 + i*0.4, z); group.add(lf);
+                        if(withWater && Math.random() > 0.4) {
+                            const dp = new THREE.Mesh(new THREE.SphereGeometry(0.02, 4, 4), new THREE.MeshBasicMaterial({color: 0x60A5FA, transparent:true, opacity:0.6}));
+                            dp.position.set(x+(Math.random()-0.5)*0.1, 0.6+i*0.4, z+(Math.random()-0.5)*0.1);
+                            dp.userData = { startY: dp.position.y }; group.add(dp); waterDrops.push(dp);
+                        }
+                    }
+                });
+            }
+        }
+
+        function handleCameraResize() {
+            const c = document.getElementById('camera-feed-container');
+            if(c && camCamera && camRenderer) {
+                camCamera.aspect = c.clientWidth / c.clientHeight;
+                camCamera.updateProjectionMatrix();
+                camRenderer.setSize(c.clientWidth, c.clientHeight);
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            if(!isDragging && mainGroup) mainGroup.rotation.y += 0.001;
+            
+            if(camCamera && joystickActive) {
+                camRotation.y -= joystickVec.x * 0.04;
+                camRotation.x = Math.max(-0.8, Math.min(0.8, camRotation.x - joystickVec.y * 0.04));
+                camCamera.rotation.set(camRotation.x, camRotation.y, 0);
+            }
+
+            waterDrops.forEach(d => { d.position.y -= 0.012; if(d.position.y < 0.2) d.position.y = d.userData.startY + 0.3; });
+            if(mainRenderer && mainScene && mainCamera) mainRenderer.render(mainScene, mainCamera);
+            if(camRenderer && camScene && camCamera) camRenderer.render(camScene, camCamera);
+        }
+
+        window.onload = () => {
+            initTime();
+            init3D();
+            initCharts();
+            animate();
+            window.addEventListener('resize', () => {
+                const m = document.getElementById('three-container');
+                if(m && mainCamera && mainRenderer) {
+                    mainCamera.aspect = m.clientWidth / m.clientHeight;
+                    mainCamera.updateProjectionMatrix();
+                    mainRenderer.setSize(m.clientWidth, m.clientHeight);
+                }
+                handleCameraResize();
+            });
+            setInterval(() => {
+                const vpd = document.getElementById('kpi-vpd');
+                if(vpd) vpd.innerHTML = `${(1.1 + Math.random() * 0.3).toFixed(2)}<span class="text-[10px] font-medium text-slate-500 uppercase ml-1">kPa</span>`;
+            }, 3000);
+        };
+    </script>
+</body>
+</html>
